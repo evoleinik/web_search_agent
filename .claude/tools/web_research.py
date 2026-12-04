@@ -236,6 +236,10 @@ class FetchResult:
     title: str = ""
     error: Optional[str] = None
     source: str = "scrapling"
+    # The address the page text came from after redirects, when the rung knows it.
+    # None for obscura, Bright Data, a site API, the Wayback copy and cache hits.
+    # A caller can use it to refuse text that a public page redirected to a private address.
+    final_url: Optional[str] = None
 
 
 @dataclass
@@ -1149,6 +1153,7 @@ async def fetch_single_async(
             content = structured + content
 
         result = _create_fetch_result(url, content, min_content_length, max_content_length, query=query)
+        result.final_url = _page_url(page)
         # Wayback Machine fallback for failed/paywalled content
         if not result.success:
             wb_content = await loop.run_in_executor(
@@ -1290,6 +1295,7 @@ async def fetch_stealth_async(
 
         result = _create_fetch_result(url, content, min_content_length, max_content_length, query=query)
         result.source = "stealth"
+        result.final_url = _page_url(page)
         if progress:
             progress.url_result(url, result.success, elapsed, result.error or "")
         return result
@@ -1658,13 +1664,22 @@ def format_result_raw(result: FetchResult) -> str:
     return f"=== {result.url} ===\n{result.content}\n"
 
 
+def _page_url(page: object) -> Optional[str]:
+    """The address a fetched page ended at, or None when the library does not say."""
+    final = getattr(page, "url", None)
+    if isinstance(final, str) and final.startswith(("http://", "https://")):
+        return final
+    return None
+
+
 def format_result_json(result: FetchResult) -> str:
     """Format single result as JSON line."""
     return json.dumps({
         "url": result.url,
         "title": result.title,
         "content": result.content,
-        "source": result.source
+        "source": result.source,
+        "final_url": result.final_url,
     }, ensure_ascii=False)
 
 
@@ -2216,6 +2231,7 @@ def _dedup_results(
             content=new_content,
             title=r.title,
             source=r.source,
+            final_url=r.final_url,
         ))
 
     # Log dedup effectiveness to stderr (visible with -v)
@@ -2367,7 +2383,7 @@ def _global_compress(
             pages_trimmed += 1
         compressed.append(FetchResult(
             url=r.url, success=True, content=new_content,
-            title=r.title, source=r.source,
+            title=r.title, source=r.source, final_url=r.final_url,
         ))
 
     new_total = sum(len(r.content) for r in compressed if r.success)
@@ -2393,7 +2409,8 @@ def format_batch_json(results: List[FetchResult], query: str) -> str:
             "content_chars": sum(len(r.content) for r in successful)
         },
         "content": [
-            {"url": r.url, "title": r.title, "content": r.content, "source": r.source}
+            {"url": r.url, "title": r.title, "content": r.content, "source": r.source,
+             "final_url": r.final_url}
             for r in successful
         ]
     }, indent=2, ensure_ascii=False)
