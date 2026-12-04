@@ -196,8 +196,11 @@ _scrapling_logger = logging.getLogger("scrapling")
 _scrapling_logger.handlers.clear()
 _scrapling_logger.setLevel(logging.CRITICAL)
 
-# Errors that warrant a stealth retry (browser-based fetch)
-STEALTH_RETRY_ERRORS = {"HTTP 403", "HTTP 429", "CAPTCHA/blocked"}
+# Errors that warrant a stealth retry (browser-based fetch).
+# 400 and 406 are here because a bot wall answers a data center address with them too:
+# on 2026-12-04 zebra.com gave 406 and mechanicalkeyboards.com gave 400 from a cloud machine,
+# while both pages loaded from a home line. Guarded by test_ladder_climb.py.
+STEALTH_RETRY_ERRORS = {"HTTP 400", "HTTP 403", "HTTP 406", "HTTP 429", "CAPTCHA/blocked"}
 
 # =============================================================================
 # DATA CLASSES
@@ -1306,7 +1309,7 @@ async def fetch_stealth_async(
 # Escalate to Bright Data when the free rungs (direct + stealth) still fail with
 # a block/timeout-type error. A clean 404 must NOT retry — no wasted spend.
 BRIGHTDATA_RETRY_ERRORS = {
-    "HTTP 403", "HTTP 429", "CAPTCHA/blocked", "Timeout",
+    "HTTP 400", "HTTP 403", "HTTP 406", "HTTP 429", "CAPTCHA/blocked", "Timeout",
     "Stealth HTTP 403", "Stealth HTTP 429", "Stealth still blocked",
 }
 
