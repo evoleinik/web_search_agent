@@ -240,6 +240,9 @@ class FetchResult:
     # None for obscura, Bright Data, a site API, the Wayback copy and cache hits.
     # A caller can use it to refuse text that a public page redirected to a private address.
     final_url: Optional[str] = None
+    # True when the text was cut or compressed to fit the length limit, so a caller can
+    # tell a whole page from a part of one.
+    truncated: bool = False
 
 
 @dataclass
@@ -557,11 +560,33 @@ def _extract_with_regex(html: str) -> str:
     return RE_MULTI_NEWLINE.sub("\n\n", text)
 
 
+# A long page of many sections can make the article detector keep one section and drop the
+# rest with no warning. RFC 9110 kept 5,220 of 450,782 visible characters. On 14 real pages
+# measured 2026-12-05, every other page kept 40% or more. So a long page that keeps under a
+# fifth of its visible text is read as plain full text.
+LONG_PAGE_CHARS = 20_000
+MIN_KEPT_SHARE = 0.2
+RE_INVISIBLE = re.compile(
+    r"<(script|style|noscript|svg|template)[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE
+)
+
+
+def _visible_chars(html: str) -> int:
+    """Rough count of the characters a reader sees on the page."""
+    text = RE_ALL_TAGS.sub(" ", RE_COMMENTS.sub("", RE_INVISIBLE.sub("", html)))
+    return len(re.sub(r"\s+", " ", unescape(text)).strip())
+
+
+def _kept_too_little(text: str, html: str) -> bool:
+    visible = _visible_chars(html)
+    return visible > LONG_PAGE_CHARS and len(text) < MIN_KEPT_SHARE * visible
+
+
 def extract_text(html: str) -> str:
     """Extract readable text from HTML. Trafilatura primary, regex fallback."""
     text = _extract_with_trafilatura(html)
 
-    if not text or len(text) < 100:
+    if not text or len(text) < 100 or _kept_too_little(text, html):
         text = _extract_with_regex(html)
 
     # Extract title for prepending
@@ -768,7 +793,8 @@ def _create_fetch_result(
 ) -> FetchResult:
     """Create FetchResult from content, applying length checks and truncation."""
     if content and len(content) >= min_length:
-        if len(content) > max_length:
+        truncated = len(content) > max_length
+        if truncated:
             if query:
                 content = _compress_with_bm25(content, query, max_length)
             else:
@@ -778,6 +804,7 @@ def _create_fetch_result(
             success=True,
             content=content,
             title=extract_title_from_content(content),
+            truncated=truncated,
         )
     return FetchResult(url=url, success=False, error="Too short")
 
@@ -1680,6 +1707,7 @@ def format_result_json(result: FetchResult) -> str:
         "content": result.content,
         "source": result.source,
         "final_url": result.final_url,
+        "truncated": result.truncated,
     }, ensure_ascii=False)
 
 
@@ -2231,7 +2259,7 @@ def _dedup_results(
             content=new_content,
             title=r.title,
             source=r.source,
-            final_url=r.final_url,
+            final_url=r.final_url, truncated=r.truncated,
         ))
 
     # Log dedup effectiveness to stderr (visible with -v)
@@ -2383,7 +2411,7 @@ def _global_compress(
             pages_trimmed += 1
         compressed.append(FetchResult(
             url=r.url, success=True, content=new_content,
-            title=r.title, source=r.source, final_url=r.final_url,
+            title=r.title, source=r.source, final_url=r.final_url, truncated=r.truncated,
         ))
 
     new_total = sum(len(r.content) for r in compressed if r.success)
@@ -2410,7 +2438,7 @@ def format_batch_json(results: List[FetchResult], query: str) -> str:
         },
         "content": [
             {"url": r.url, "title": r.title, "content": r.content, "source": r.source,
-             "final_url": r.final_url}
+             "final_url": r.final_url, "truncated": r.truncated}
             for r in successful
         ]
     }, indent=2, ensure_ascii=False)
