@@ -563,8 +563,10 @@ def _extract_with_regex(html: str) -> str:
 # A long page of many sections can make the article detector keep one section and drop the
 # rest with no warning. RFC 9110 kept 5,220 of 450,782 visible characters. On 14 real pages
 # measured 2026-12-05, every other page kept 40% or more. So a long page that keeps under a
-# fifth of its visible text is read as plain full text.
-LONG_PAGE_CHARS = 20_000
+# fifth of its visible text is read as plain full text. The floor was 20,000 visible
+# characters at first. A pricing page of 18,371 then kept 872, under 5%. On 40 real pages
+# no page over 5,000 visible characters kept under 28% unless it was cut wrongly.
+LONG_PAGE_CHARS = 5_000
 MIN_KEPT_SHARE = 0.2
 RE_INVISIBLE = re.compile(
     r"<(script|style|noscript|svg|template)[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE
