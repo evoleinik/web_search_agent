@@ -529,8 +529,32 @@ def _extract_with_trafilatura(html: str) -> str:
     # Strip Wikipedia infobox/navbox tables before extraction (they render as messy pipe-tables)
     html = _strip_wiki_tables(html)
     import trafilatura
+
+    # Trafilatura drops lists in cells by default. Make just those lists inline,
+    # keeping links and formatting intact and separating adjacent items with spaces.
+    source = html
+    if re.search(r"<t[dh]\b", html, re.I) and re.search(r"<[ou]l\b", html, re.I):
+        source = trafilatura.load_html(html)
+        if source is None:
+            return ""
+        for listing in source.iter("ol", "ul"):
+            if next(listing.iterancestors("td", "th"), None) is None:
+                continue
+            # A div enclosing only a list of links can itself be pruned as navigation.
+            for wrapper in listing.iterancestors():
+                if wrapper.tag != "div" or len(wrapper) != 1:
+                    break
+                if (wrapper.text or "").strip() or (wrapper[0].tail or "").strip():
+                    break
+                wrapper.tag = "span"
+            listing.tag = "span"
+            listing.text = " " + (listing.text or "")
+            for item in listing.iterchildren("li"):
+                item.tag = "span"
+                item.tail = " " + (item.tail or "")
+
     text = trafilatura.extract(
-        html,
+        source,
         include_links=True,
         include_formatting=True,
         include_tables=True,
